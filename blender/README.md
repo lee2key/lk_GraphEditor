@@ -1,13 +1,13 @@
-# Animation Graph Editor для Blender
+# lk_GraphEditor для Blender
 
 Аддон для поканального редактирования F-Curves активного объекта. Требуется Blender 4.5 или новее.
 
 ## Установка и первый запуск
 
-1. В Blender откройте **Edit → Preferences → Get Extensions**, нажмите стрелку меню справа сверху, выберите **Install from Disk** и укажите архив `lk_GraphEditor-Blender-*.zip` из [GitHub Releases](https://github.com/lee2key/lk_GraphEditor/releases) или локальный архив `blender/animation_graph_editor.zip`.
-2. Выберите объект, наведите курсор на область, где нужен редактор, и нажмите **F3 → Animation Graph Editor**. В Timeline редактор также открывается иконкой кривой справа от **Playback**.
+1. В Blender откройте **Edit → Preferences → Get Extensions**, нажмите стрелку меню справа сверху, выберите **Install from Disk** и укажите архив `lk_GraphEditor-Blender-*.zip` из [GitHub Releases](https://github.com/lee2key/lk_GraphEditor/releases) или локальный архив `blender/lk_GrapthEditor.zip`.
+2. Выберите объект, наведите курсор на область, где нужен редактор, и нажмите **F3 → lk_GraphEditor**. В Timeline редактор также открывается иконкой кривой слева от **Auto Keying**.
 3. В меню каналов выберите, например, **Location Z**. Дважды щёлкните в двух местах графика и нажмите **Space**, чтобы увидеть движение объекта.
-4. Нажмите **Esc** над графиком или кнопку с иконкой кривой в заголовке, чтобы вернуться к прежнему редактору. Анимация сохраняется в обычном Action внутри файла `.blend`.
+4. Нажмите **Esc** над графиком или кнопку с иконкой кривой слева от Auto Keying, чтобы вернуться к прежнему редактору. Анимация сохраняется в обычном Action внутри файла `.blend`.
 
 ## Управление
 
@@ -19,7 +19,7 @@
 | Изменить касательную | Потяните ручку выбранного ключа. Shift фиксирует исходное направление |
 | Повернуть или масштабировать ручки одного ключа | R или S, затем движение мыши. ЛКМ подтверждает, Esc отменяет |
 | Выставить Bézier, Linear или Constant | 1, 2 или 3. Можно выбрать одну ручку, чтобы изменить только прилегающую сторону |
-| Выделить всё, скопировать, вставить к текущему кадру | Ctrl+A, Ctrl+C, Ctrl+V |
+| Выделить всё, скопировать, вставить к текущему кадру | A или Ctrl+A, Ctrl+C, Ctrl+V |
 | Удалить выбранные ключи | X или Delete |
 | Сместить или приблизить вид по времени | Перетаскивание СКМ или колесо мыши |
 | Показать выделение или весь канал | F над графиком |
@@ -35,5 +35,5 @@
 Команда для сборки из корня репозитория
 
 ```sh
-blender --command extension build --source-dir blender/animation_graph_editor --output-filepath blender/animation_graph_editor.zip
+blender --command extension build --source-dir blender/animation_graph_editor --output-filepath blender/lk_GrapthEditor.zip
 ```

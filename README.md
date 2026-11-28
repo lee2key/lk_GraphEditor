@@ -4,7 +4,7 @@ Animation graph editors for Houdini and Blender.
 
 ## Blender 4.5+
 
-Install the Blender ZIP from [GitHub Releases](https://github.com/lee2key/lk_GraphEditor/releases) using **Edit → Preferences → Get Extensions → Install from Disk**. Select an object and open **F3 → Animation Graph Editor**, or use the curve icon in the Timeline header.
+Install the Blender ZIP from [GitHub Releases](https://github.com/lee2key/lk_GraphEditor/releases) using **Edit → Preferences → Get Extensions → Install from Disk**. Select an object and open **F3 → lk_GraphEditor**, or use the curve icon in the Timeline header.
 
 Edit one F-Curve at a time from the active Action slot, including object and bone channels. Double-click to add keys, box-select keys or handles, drag keys along time or value, and adjust Bézier handles with the mouse or R/S. Use 1/2/3 for Bézier, Linear, and Constant, Ctrl+C/Ctrl+V to paste at the playhead, and F to frame keys. Space plays or pauses, and Shift+Space returns to the start of the playback range. Animation is stored in the scene's Action.
 
@@ -22,7 +22,7 @@ See the [Blender guide](blender/README.md) for all shortcuts and build instructi
    { "hpath": "C:/tools/lk_GraphEditor" }
    ```
 
-4. Restart Houdini. In any pane's type menu, choose **Animation Graph Editor**.
+4. Restart Houdini. In any pane's type menu, choose **lk_GraphEditor**.
 
 ## Current functionality
 

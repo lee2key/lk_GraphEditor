@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <pythonPanelDocument>
-  <interface name="houdini_animation_graph_editor" label="Animation Graph Editor" icon="MISC_python" showNetworkNavigationBar="false" help_url="">
+  <interface name="houdini_animation_graph_editor" label="lk_GraphEditor" icon="MISC_python" showNetworkNavigationBar="false" help_url="">
     <script><![CDATA[
 from houdini_animation_editor import panel
 

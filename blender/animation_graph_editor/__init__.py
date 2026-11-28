@@ -2,6 +2,7 @@
 
 import json
 
+import blf
 import bpy
 from bl_ui import space_dopesheet
 from bpy.app.handlers import persistent
@@ -22,90 +23,116 @@ def close_view(area, space):
         area.tag_redraw()
 
 
-class AGE_OT_channel(operators.ActiveGraph, bpy.types.Operator):
-    bl_idname = 'age.channel'
-    bl_label = 'Choose Animation Channel'
-    bl_options = {'INTERNAL'}
+# Blender keeps references to dynamic enum strings while the popup is open.
+_channel_items = {}
 
-    path: StringProperty()
-    index: IntProperty()
-    layer: IntProperty()
-    strip: IntProperty()
 
-    def execute(self, context):
-        view = canvas.views[context.space_data.as_pointer()]
-        view.sync(context)
-        view.token = self.layer, self.strip, self.path, self.index
+def channel_tokens(context):
+    obj = context.active_object if context else None
+    if not obj:
+        return []
+    return list(dict.fromkeys((*curves.channels(obj), *curves.transforms(obj))))
+
+
+def channel_items(space, context):
+    result = []
+    for index, token in enumerate(channel_tokens(context)):
+        if token not in _channel_items:
+            _channel_items[token] = (json.dumps(token), curves.label(token))
+        identifier, label = _channel_items[token]
+        result.append((identifier, label, "", index))
+    return result or [('EMPTY', 'Channels', '', 0)]
+
+
+def channel_get(manager):
+    space = bpy.context.space_data
+    view = canvas.views.get(space.as_pointer()) if space else None
+    tokens = channel_tokens(bpy.context)
+    return tokens.index(view.token) if view and view.token in tokens else 0
+
+
+def channel_set(manager, index):
+    context = bpy.context
+    space = context.space_data
+    if not space:
+        return
+    view = canvas.views.get(space.as_pointer())
+    tokens = channel_tokens(context)
+    if view and 0 <= index < len(tokens):
+        view.token = tokens[index]
         view.select(())
         view.fit(context, curves.channels(context.active_object).get(view.token))
         context.area.tag_redraw()
-        return {'FINISHED'}
-
-
-class AGE_MT_channels(bpy.types.Menu):
-    bl_idname = 'AGE_MT_channels'
-    bl_label = 'Animation Channels'
-
-    def draw(self, context):
-        obj = context.active_object
-        if not obj:
-            self.layout.label(text='Select an object')
-            return
-        available = curves.channels(obj)
-        extra = [t for t in curves.transforms(obj) if t not in available]
-        for title, tokens in (('Action Channels', available), ('Add Transform Channel', extra)):
-            if tokens:
-                self.layout.label(text=title)
-                for token in tokens:
-                    op = self.layout.operator('age.channel', text=curves.label(token))
-                    op.layer, op.strip, op.path, op.index = token
 
 
 # Timeline shares its playback controls with other animation editors. Wrap only
 # the Dope Sheet module's binding, and only decorate the Timeline layout.
 class TimelineLayout:
-    def __init__(self, layout):
+    def __init__(self, layout, graph_context=None):
         self.layout = layout
+        self.graph_context = graph_context
+        self.before_controls = True
 
     def __getattr__(self, name):
         return getattr(self.layout, name)
 
     def popover(self, **kwargs):
         result = self.layout.popover(**kwargs)
-        if kwargs.get('panel') == 'TIME_PT_playback':
-            self.layout.operator('age.open', text='', icon='FCURVE')
+        if self.graph_context and kwargs.get('panel') == 'TIME_PT_playback':
+            channel_selector(self.layout, self.graph_context)
         return result
+
+    def separator_spacer(self):
+        self.layout.separator_spacer()
+        if self.before_controls:
+            self.before_controls = False
+            self.layout.operator('age.open', text='', icon='FCURVE', depress=self.graph_context is not None)
+        elif self.graph_context:
+            tangent_buttons(self.layout, self.graph_context)
 
 
 def timeline_playback(layout, context):
     if context.area.ui_type == 'TIMELINE':
+        if context.space_data.as_pointer() in canvas.views:
+            return graph_header(layout, context)
         layout = TimelineLayout(layout)
     return _native_playback(layout, context)
 
 
-def timeline_button(self, context):
-    if context.area.ui_type == 'TIMELINE':
-        self.layout.operator('age.open', text='', icon='FCURVE')
+def legacy_timeline(context, layout):
+    if context.space_data.as_pointer() in canvas.views and context.area.ui_type == "TIMELINE":
+        return graph_header(layout, context)
+    _legacy_header(context, TimelineLayout(layout))
 
 
-def header(self, context):
-    space = context.space_data
-    view = canvas.views.get(space.as_pointer())
-    if not view:
-        return
-    row = self.layout.row(align=True)
-    row.operator('age.open', text='', icon='FCURVE', depress=bool(view))
+def channel_selector(layout, context):
+    view = canvas.views[context.space_data.as_pointer()]
     view.sync(context)
-    row.menu('AGE_MT_channels', text=curves.label(view.token) if view.token else 'Channels', icon='DOWNARROW_HLT')
+    label = curves.label(view.token) if view.token else 'Channels'
+    channel = layout.row()
+    blf.size(0, context.preferences.ui_styles[0].widget.points)
+    text_width, _ = blf.dimensions(0, label)
+    channel.ui_units_x = (text_width + 32) / 20
+    channel.prop(context.window_manager, 'lk_graph_channel', text='')
 
 
-def tangent_buttons(self, context):
+def graph_header(layout, context):
+    controls = TimelineLayout(layout, graph_context=context)
+    if _native_playback:
+        _native_playback(controls, context)
+    else:
+        # Older versions draw the Playback menu before calling the controls.
+        channel_selector(layout, context)
+        _legacy_header(context, controls)
+
+
+def tangent_buttons(layout, context):
     view = canvas.views.get(context.space_data.as_pointer())
     if not view:
         return
     curve = view.sync(context)
-    self.layout.separator_spacer()
-    modes = self.layout.row(align=True)
+    modes = layout.row(align=True)
+    modes.ui_units_x = 4.0
     points = curve.keyframe_points if curve else []
     selected = operators.indices(points, view)
     modes.enabled = bool(selected and curves.editable(context.active_object, curve))
@@ -115,17 +142,27 @@ def tangent_buttons(self, context):
             if not 0 <= neighbor < len(points) or (view.sides and side not in view.sides):
                 continue
             mode = (points[i-1] if side == 'left' else points[i]).interpolation
-            if mode == 'BEZIER' and getattr(points[i], f'handle_{side}_type') == 'VECTOR':
-                mode = 'LINEAR'
+            if mode == 'BEZIER':
+                key = points[i]
+                kind = getattr(key, f'handle_{side}_type')
+                handle = getattr(key, f'handle_{side}') - key.co
+                direction = points[neighbor].co - key.co
+                if kind == 'FREE' and abs(handle.y) <= 1e-6:
+                    mode = 'FLAT'
+                elif kind == 'VECTOR' or (
+                    kind == 'FREE' and handle.dot(direction) > 0
+                    and abs(handle.cross(direction)) <= 1e-5 * handle.length * direction.length
+                ):
+                    mode = 'LINEAR'
             active_modes.add(mode)
     for mode in operators.MODES:
-        modes.operator('age.edit', text='', icon='IPO_' + mode, depress=active_modes == {mode}).action = mode
+        modes.operator('age.edit', text='', icon='REMOVE' if mode == 'FLAT' else 'IPO_' + mode, depress=active_modes == {mode}).action = mode
 
 
 class AGE_OT_open(bpy.types.Operator):
     bl_idname = 'age.open'
-    bl_label = 'Animation Graph Editor'
-    bl_description = 'Open or close the focused animation editor in this area'
+    bl_label = 'lk_GraphEditor'
+    bl_description = 'Open or close lk_GraphEditor in this area'
 
     @classmethod
     def poll(cls, context):
@@ -138,9 +175,7 @@ class AGE_OT_open(bpy.types.Operator):
             close_view(area, space)
             return {'FINISHED'}
         previous = area.ui_type
-        # The Info space provides a lightweight drawable region without the
-        # native Graph Editor painting a second playhead above our canvas.
-        area.type = 'INFO'
+        area.ui_type = 'TIMELINE'
         space = area.spaces.active
         view = canvas.View()
         view.previous_type = previous
@@ -186,11 +221,12 @@ class AGE_OT_control(operators.ActiveGraph, bpy.types.Operator):
             span = max(0.25, min(1000000, (b - a) * (0.85 if self.action == 'ZOOM_IN' else 1 / 0.85)))
             start = frame - (frame - a) * span / (b - a)
             view.bounds = start, start + span, low, high
+            canvas.apply_time_range(context, view.bounds)
         context.area.tag_redraw()
         return {'FINISHED'}
 
 
-classes = (operators.AGE_OT_edit, operators.AGE_OT_gesture, AGE_OT_channel, AGE_MT_channels,
+classes = (operators.AGE_OT_edit, operators.AGE_OT_gesture,
            AGE_OT_open, AGE_OT_control)
 _bindings = []
 
@@ -199,18 +235,19 @@ def register_keys():
     config = bpy.context.window_manager.keyconfigs.addon
     if not config:
         return
-    km = config.keymaps.new(name='Info', space_type='INFO', region_type='WINDOW')
+    km = config.keymaps.new(name='Dopesheet', space_type='DOPESHEET_EDITOR', region_type='WINDOW')
 
     def bind(op, key, value='PRESS', **modifiers):
         item = km.keymap_items.new('age.' + op, key, value, head=True, **modifiers)
         _bindings.append((km, item))
         return item.properties
 
-    for key, action in (('ONE', 'BEZIER'), ('TWO', 'LINEAR'), ('THREE', 'CONSTANT'),
+    for key, action in (('ONE', 'BEZIER'), ('TWO', 'LINEAR'), ('THREE', 'CONSTANT'), ('FOUR', 'FLAT'),
                         ('DEL', 'DELETE'), ('X', 'DELETE'), ('V', 'PASTE')):
         bind('edit', key, ctrl=key == 'V').action = action
     for key, action in (('A', 'ALL'), ('C', 'COPY'), ('F', 'FIT'), ('SPACE', 'PLAY'), ('ESC', 'CLOSE')):
         bind('control', key, ctrl=key in {'A', 'C'}).action = action
+    bind('control', 'A').action = 'ALL'
     bind('control', 'SPACE', shift=True).action = 'START'
     for key, mode in (('LEFTMOUSE', 'PICK'), ('R', 'ROTATE'), ('S', 'SCALE')):
         bind('gesture', key).mode = mode
@@ -256,8 +293,9 @@ def load_layout(_):
             continue
         try:
             for index, previous, token in json.loads(screen[_layout_key]):
-                if 0 <= index < len(screen.areas) and screen.areas[index].type == 'INFO':
+                if 0 <= index < len(screen.areas) and (screen.areas[index].type == 'INFO' or screen.areas[index].ui_type == 'TIMELINE'):
                     area = screen.areas[index]
+                    area.ui_type = 'TIMELINE'
                     view = canvas.View()
                     view.previous_type = previous
                     view.initial_token = tuple(token) if token else None
@@ -283,15 +321,17 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     register_keys()
-    _draw_handle = bpy.types.SpaceInfo.draw_handler_add(canvas.draw, (), 'WINDOW', 'POST_PIXEL')
-    global _native_playback
+    _draw_handle = bpy.types.SpaceDopeSheetEditor.draw_handler_add(canvas.draw, (), 'WINDOW', 'POST_PIXEL')
+    global _native_playback, _legacy_header
     _native_playback = getattr(space_dopesheet, 'playback_controls', None)
     if _native_playback:
         space_dopesheet.playback_controls = timeline_playback
     else:
-        bpy.types.DOPESHEET_HT_header.append(timeline_button)
-    bpy.types.INFO_HT_header.prepend(header)
-    bpy.types.INFO_HT_header.append(tangent_buttons)
+        from bl_ui.space_time import TIME_HT_editor_buttons
+        _legacy_header = TIME_HT_editor_buttons.draw_header
+        TIME_HT_editor_buttons.draw_header = staticmethod(legacy_timeline)
+    bpy.types.WindowManager.lk_graph_channel = EnumProperty(
+        name="Channel", items=channel_items, get=channel_get, set=channel_set, options={'SKIP_SAVE'})
     bpy.app.handlers.load_pre.append(reset_views)
     bpy.app.handlers.load_post.append(load_layout)
     bpy.app.handlers.save_pre.append(save_layout)
@@ -313,9 +353,10 @@ def unregister():
     if _native_playback:
         space_dopesheet.playback_controls = _native_playback
     else:
-        bpy.types.DOPESHEET_HT_header.remove(timeline_button)
-    bpy.types.INFO_HT_header.remove(header)
-    bpy.types.INFO_HT_header.remove(tangent_buttons)
-    bpy.types.SpaceInfo.draw_handler_remove(_draw_handle, 'WINDOW')
+        from bl_ui.space_time import TIME_HT_editor_buttons
+        TIME_HT_editor_buttons.draw_header = staticmethod(_legacy_header)
+    del bpy.types.WindowManager.lk_graph_channel
+    _channel_items.clear()
+    bpy.types.SpaceDopeSheetEditor.draw_handler_remove(_draw_handle, 'WINDOW')
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

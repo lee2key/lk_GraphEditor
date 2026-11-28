@@ -1,1 +1,1 @@
-"""Starter package for the Houdini Animation Graph Editor."""
+"""Houdini panel for lk_GraphEditor."""

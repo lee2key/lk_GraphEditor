@@ -134,13 +134,27 @@ def set_mode(curve, indices, sides, mode):
     points = curve.keyframe_points
     for i in indices:
         k = points[i]
+        if mode in {'LINEAR', 'FLAT'}:
+            for side, neighbor in (('left', i - 1), ('right', i + 1)):
+                if not 0 <= neighbor < len(points) or (sides and side not in sides):
+                    continue
+                points[min(i, neighbor)].interpolation = 'BEZIER'
+                other = 'right' if side == 'left' else 'left'
+                if getattr(k, f'handle_{other}_type') == 'ALIGNED':
+                    setattr(k, f'handle_{other}_type', 'FREE')
+                setattr(k, f'handle_{side}_type', 'FREE')
+                handle_attr = f'handle_{side}'
+                if mode == 'FLAT':
+                    setattr(k, handle_attr, (getattr(k, handle_attr).x, k.co.y))
+                else:
+                    setattr(k, handle_attr, k.co.lerp(points[neighbor].co, 1 / 3))
+            continue
         if not sides:
             k.interpolation = mode
             if mode != 'CONSTANT':
                 if i:
                     points[i - 1].interpolation = mode
-                kind = 'AUTO_CLAMPED' if mode == 'BEZIER' else 'VECTOR'
-                k.handle_left_type = k.handle_right_type = kind
+                k.handle_left_type = k.handle_right_type = 'AUTO_CLAMPED'
             continue
         untouched = None
         if len(sides) == 1:
@@ -155,7 +169,7 @@ def set_mode(curve, indices, sides, mode):
             other = 'right' if side == 'left' else 'left'
             if getattr(k, f'handle_{other}_type') == 'ALIGNED':
                 setattr(k, f'handle_{other}_type', 'FREE')
-            setattr(k, f'handle_{side}_type', 'VECTOR' if mode == 'LINEAR' else 'AUTO_CLAMPED')
+            setattr(k, f'handle_{side}_type', 'AUTO_CLAMPED')
         if untouched:
             preserve_handle(curve, i, untouched, old_position)
 

@@ -13,8 +13,6 @@ from . import curves
 
 
 views = {}
-BACKGROUND = (0.105, 0.105, 0.105, 1)
-GRID = (0.22, 0.22, 0.22, 1)
 TEXT = (0.8, 0.8, 0.8, 1)
 BLUE = (0.25, 0.75, 0.95, 1)
 GOLD = (1, 0.74, 0.36, 1)
@@ -27,6 +25,7 @@ class View:
         self.selected = set()
         self.sides = set()
         self.bounds = (0, 24, -1, 1)
+        self.fit_pending = False
         self.box = None
         self.last_click = None
 
@@ -74,6 +73,41 @@ class View:
             self.bounds = (scene.frame_start - 1, max(scene.frame_start + 1, scene.frame_end + 1),
                            value - 1, value + 1)
 
+        # sync() can discover a channel during drawing. Apply its fit after drawing.
+        if not self.fit_pending:
+            self.fit_pending = True
+            window, area = context.window, context.area
+            def apply_fit():
+                self.fit_pending = False
+                try:
+                    if views.get(area.spaces.active.as_pointer()) is self and area.ui_type == 'TIMELINE':
+                        region = next(r for r in area.regions if r.type == 'WINDOW')
+                        with bpy.context.temp_override(window=window, area=area, region=region):
+                            apply_time_range(bpy.context, self.bounds)
+                except ReferenceError:
+                    pass  # The window or area closed before the timer ran.
+            bpy.app.timers.register(apply_fit)
+
+
+def apply_time_range(context, bounds):
+    region = context.region
+    scale = max(0.8, context.preferences.system.ui_scale)
+    x = round(56 * scale)
+    width = max(1, region.width - x - round(12 * scale))
+    frame_at = region.view2d.region_to_view
+    start, end = bounds[:2]
+    current = frame_at(x + width, 0)[0] - frame_at(x, 0)[0]
+    if current <= 0 or end <= start:
+        return
+    delta = (current - (end - start)) * region.width / width
+    if abs(delta) > 1e-6:
+        bpy.ops.view2d.zoom(deltax=delta * context.preferences.system.ui_scale / 2, deltay=0)
+    per_pixel = (frame_at(x + width, 0)[0] - frame_at(x, 0)[0]) / width
+    if per_pixel > 0:
+        pan = round((start - frame_at(x, 0)[0]) / per_pixel)
+        if pan:
+            bpy.ops.view2d.pan(deltax=pan, deltay=0)
+
 
 class Plot:
     def __init__(self, view, region, scale):
@@ -81,7 +115,11 @@ class Plot:
         self.x, self.y = 56 * scale, 25 * scale
         self.w = max(1, region.width - self.x - 12 * scale)
         self.h = max(1, region.height - self.y - 26 * scale)
-        self.left, right, self.low, high = view.bounds
+        _, _, self.low, high = view.bounds
+        self.left = region.view2d.region_to_view(round(self.x), 0)[0]
+        right = region.view2d.region_to_view(round(self.x + self.w), 0)[0]
+        if not view.fit_pending:
+            view.bounds = (self.left, right, self.low, high)
         self.dx, self.dy = (right - self.left) / self.w, (high - self.low) / self.h
 
     def pixel(self, co):
@@ -137,6 +175,7 @@ def geometry(primitive, coords, color, width=1):
     if is_line:
         shader.uniform_float('viewportSize', gpu.state.viewport_get()[2:])
         shader.uniform_float('lineWidth', width)
+        shader.uniform_bool('lineSmooth', True)
     batch.draw(shader)
 
 
@@ -188,13 +227,38 @@ def curve_lines(curve, plot, bounds, color):
 def draw():
     context = bpy.context
     view = views.get(context.space_data.as_pointer())
-    if not view:
+    if not view or context.area.ui_type != 'TIMELINE':
         return
+    # The polyline shader softens edges through alpha in the same draw pass.
+    blend = gpu.state.blend_get()
+    gpu.state.blend_set('ALPHA')
+    scissor = gpu.state.scissor_get()
+    x, y, width, height = gpu.state.viewport_get()
+    # Leave Blender's ruler visible at the top of the Timeline region.
+    ruler_height = round(23 * context.preferences.system.ui_scale)
+    try:
+        sx, sy, sw, sh = scissor
+        left, bottom = max(x, sx), max(y, sy)
+        right = min(x + width, sx + sw)
+        top = min(y + height - ruler_height, sy + sh)
+        gpu.state.scissor_set(left, bottom, max(0, right - left), max(0, top - bottom))
+        draw_view(context, view)
+    finally:
+        gpu.state.scissor_set(*scissor)
+        gpu.state.blend_set(blend)
+
+
+def draw_view(context, view):
     curve = view.sync(context)
     region = context.region
     scale = max(0.8, context.preferences.system.ui_scale)
     plot = Plot(view, region, scale)
-    left, right, low, high = view.bounds
+    theme = context.preferences.themes[0].dopesheet_editor
+    background = (*theme.space.back[:3], 1)
+    grid_color = (*theme.grid[:3], 1)
+    text_color = (*theme.space.text[:3], 1)
+    left, right = plot.left, plot.left + plot.dx * plot.w
+    low, high = view.bounds[2:]
     x, y, w, h = plot.x, plot.y, plot.w, plot.h
     frames = list(ticks(left, right, max(1, step(right - left, w, 82 * scale))))
     values = list(ticks(low, high, step(high - low, h, 65 * scale)))
@@ -205,8 +269,8 @@ def draw():
     for value in values:
         py = plot.pixel((left, value)).y
         grid.extend(((x, py), (x + w, py)))
-    rect(0, 0, region.width, region.height, BACKGROUND)
-    geometry('LINES', grid, GRID)
+    rect(0, 0, region.width, region.height, background)
+    geometry('LINES', grid, grid_color)
     points = curve.keyframe_points if curve else []
     if curve:
         color = (1, 0.61, 0.22, 1)
@@ -214,7 +278,7 @@ def draw():
             color = (*curve.color, 1)
         elif curve.data_path.rsplit('.', 1)[-1] in {'location', 'scale', 'rotation_euler'}:
             color = ((0.95, .34, .31, 1), (.41, .78, .42, 1), (.34, .62, 1, 1))[curve.array_index % 3]
-        curve_lines(curve, plot, view.bounds, color)
+        curve_lines(curve, plot, (left, right), color)
     handles = list(handle_points(view, points))
     geometry('LINES', chain.from_iterable((plot.pixel(points[i].co), plot.pixel(co))
                                           for i, _, co in handles), GOLD)
@@ -233,30 +297,10 @@ def draw():
         geometry('LINE_STRIP', [a, (b.x,a.y), b, (a.x,b.y), a], BLUE)
     for bounds in ((0,0,x,region.height), (x+w,0,region.width-x-w,region.height),
                    (x,0,w,y), (x,y+h,w,region.height-y-h)):
-        rect(*bounds, BACKGROUND)
-    ruler_y = (y + h + region.height) / 2
-    blf.size(0, max(8, round(11 * scale)))
-    for frame in frames:
-        label = f'{frame:g}'
-        tw, th = blf.dimensions(0, label)
-        caption(plot.pixel((frame, low)).x - tw / 2, ruler_y - th / 2, label, 11 * scale)
+        rect(*bounds, background)
     for value in values:
-        caption(4 * scale, plot.pixel((left,value)).y, f'{value:.4g}', 11 * scale)
-    frame = context.scene.frame_current_final
-    px = plot.pixel((frame, low)).x
-    if x <= px <= x + w:
-        label = f'{frame:g}'
-        blf.size(0, max(8, round(12 * scale)))
-        tw, th = blf.dimensions(0, label)
-        width = max(32 * scale, tw + 12 * scale)
-        height = max(18 * scale, th + 4 * scale)
-        cx = min(max(px, width / 2), region.width - width / 2)
-        base = ruler_y - height / 2
-        geometry('LINES', [(px, y), (px, base)], BLUE, 1.5 * scale)
-        rect(cx - width / 2, base, width, height, BLUE)
-        rect(cx - width / 2 + scale, base + scale, width - 2 * scale, height - 2 * scale,
-             (0.09, 0.39, 0.51, 1))
-        caption(cx - tw / 2, ruler_y - th / 2, label, 12 * scale, (1, 1, 1, 1))
+        caption(4 * scale, plot.pixel((left,value)).y, f'{value:.4g}', 11 * scale, text_color)
+    # Timeline draws its native playhead in the final overlay pass.
     selected = [k for k in points if k.co.x in view.selected]
     if not context.active_object:
         info = 'Select an object to edit its animation'
@@ -270,4 +314,4 @@ def draw():
     else:
         info = f'{len(selected)} keys selected' if selected else ''
     if info:
-        caption(x + 6 * scale, y + 7 * scale, info, 12 * scale)
+        caption(x + 6 * scale, y + 7 * scale, info, 12 * scale, text_color)

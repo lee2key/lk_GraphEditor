@@ -10,7 +10,7 @@ from . import canvas, curves
 
 
 clipboard = []
-MODES = ('BEZIER', 'LINEAR', 'CONSTANT')
+MODES = ('BEZIER', 'LINEAR', 'CONSTANT', 'FLAT')
 
 
 def mouse_in(region, event):
@@ -29,7 +29,7 @@ class ActiveGraph:
     @classmethod
     def poll(cls, context):
         space = context.space_data
-        return (space and space.type == 'INFO'
+        return (space and context.area.ui_type == 'TIMELINE'
                 and space.as_pointer() in canvas.views)
 
 
@@ -200,6 +200,7 @@ class AGE_OT_gesture(ActiveGraph, bpy.types.Operator):
             a, b, low, high = self.original_bounds
             dx = delta.x * self.plot.dx
             self.view.bounds = (a - dx, b - dx, low, high)
+            canvas.apply_time_range(context, self.view.bounds)
         elif self.kind == 'BOX':
             if self.moved:
                 self.view.box = (self.start, pos)
@@ -246,6 +247,7 @@ class AGE_OT_gesture(ActiveGraph, bpy.types.Operator):
         if self.kind == 'SCRUB':
             context.scene.frame_set(self.original_frame[0], subframe=self.original_frame[1])
         self.view.bounds = self.original_bounds
+        canvas.apply_time_range(context, self.view.bounds)
         self.view.select(*self.original_selection)
         self.view.box = None
         context.area.tag_redraw()
